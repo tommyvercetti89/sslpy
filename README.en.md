@@ -12,16 +12,16 @@ Comprehensive SSL/TLS Certificate Security, Cryptographic & Network Auditing Too
 
 ## Key Features
 
-* **Full Trust Chain Verification:** Validates the entire certificate path against operating system trusted Root CAs or enterprise custom CA bundles (`--ca-bundle`) and verifies hostname matching (`check_hostname`).
-* **Deep Certificate Chain Analysis:** Inspects all chain tiers individually (Leaf, Intermediate CAs, and Root Trust Anchor) including public key algorithms, sizes, CA constraints, and remaining lifespans.
+* **Full Trust Chain Verification:** Validates the entire certificate path against operating system trusted Root CAs or enterprise custom CA bundles (`--ca-bundle`) and verifies hostname matching (`check_hostname`). Invalid, missing, or empty `--ca-bundle` files return a clear error rather than silently falling back to the system trust store.
+* **Deep Certificate Chain Analysis:** Inspects all chain tiers individually (Leaf, Intermediate CAs, and Root Trust Anchor) including public key algorithms, sizes, CA constraints, and remaining lifespans. Uses native `get_verified_chain()` / `get_unverified_chain()` on Python 3.13+ and falls back to `getpeercert(binary_form=True)` with trust-store and AIA `caIssuers` chain reconstruction on Python 3.8–3.12.
 * **Protocol & Handshake Matrix:** Actively tests each TLS protocol version individually (TLS 1.0, TLS 1.1, TLS 1.2, and modern TLS 1.3) via dedicated concurrent handshakes to identify legacy/insecure protocol acceptance.
-* **STARTTLS & Non-Web Protocol Support:** Establishes plaintext socket sessions and negotiates TLS upgrades (STARTTLS) for non-HTTPS services (`SMTP`, `IMAP`, `POP3`, `FTP`, `LDAP`) with automatic default port mapping.
-* **DNS CAA Record Validation (RFC 6844):** Performs DNS CAA lookups using tree-climbing from the target domain up to parent domains, validating that the issuing CA is explicitly authorized to issue certificates.
+* **STARTTLS & Non-Web Protocol Support:** Establishes plaintext socket sessions and negotiates TLS upgrades (STARTTLS) for non-HTTPS services (`SMTP`, `IMAP`, `POP3`, `FTP`, `LDAP`) with automatic default port mapping. HTTP-only security headers (`HSTS`, `CSP`, etc.) are marked `NOT_APPLICABLE` for STARTTLS targets with zero score penalty.
+* **DNS CAA Record Validation (RFC 6844 / RFC 8659):** Performs DNS CAA lookups using tree-climbing from the target domain up to parent domains, enforces `issuewild` vs `issue` semantics, and handles unknown CA identifiers safely without unreliable substring matching.
 * **Dual-Layer Real-Time Revocation Auditing (OCSP & CRL):**
-  - **OCSP (RFC 6960):** Dispatches live requests to CA OCSP responders to determine revocation status (`GOOD` / `REVOKED`).
-  - **CRL (Certificate Revocation List):** Downloads DER/PEM CRL files directly from Certificate Distribution Points (CDP) and scans for the serial number.
+  - **OCSP (RFC 6960):** Dispatches live requests to CA OCSP responders, verifying cryptographic signatures, responder authorization (`OCSPSigning` EKU), `CertID` matching, and `thisUpdate`/`nextUpdate` validity windows. Returns `UNKNOWN`/`ERROR` when validation cannot be completed and fails over across alternative URLs.
+  - **CRL (Certificate Revocation List):** Downloads DER/PEM CRL files from Certificate Distribution Points (CDP), verifies issuer identity, cryptographic signature, and validity period, tries alternative distribution URLs on failure, and never reports `GOOD` on incomplete validation.
 * **Extended Web Security Headers:**
-  - HSTS (Strict-Transport-Security, max-age, includeSubDomains, preload)
+  - HSTS (Strict-Transport-Security, `max-age=0` disabled detection, malformed header validation, includeSubDomains, preload)
   - Content-Security-Policy (CSP)
   - X-Frame-Options (Clickjacking protection)
   - X-Content-Type-Options (nosniff)
@@ -47,7 +47,7 @@ Comprehensive SSL/TLS Certificate Security, Cryptographic & Network Auditing Too
 ## Installation
 
 ### Prerequisites
-* Python 3.8 or higher
+* Python 3.8 – 3.13 (native chain API on 3.13+; `getpeercert(binary_form=True)` + trust-store/AIA fallback on 3.8–3.12)
 * pip package manager
 
 ### Clone Repository and Install Dependencies
@@ -188,13 +188,13 @@ python sslpy.py -n self-signed.badssl.com
 
 ## Security Grading System
 
-`sslpy` evaluates targets against industry standards (SSL Labs & NIST guidelines) on a 0-100 scale:
+`sslpy` evaluates targets against industry standards (SSL Labs & NIST guidelines) on a 0-100 scale and tracks scan coverage (`PASS`, `FAIL`, `SKIPPED`, `ERROR`, `NOT_APPLICABLE`) transparently:
 
-* **[ A+ ] (95-100 Points):** Verified root chain, >=2048-bit RSA or >=256-bit EC, SHA-256+, modern TLS 1.3 support, TLS 1.0/1.1 disabled, Perfect Forward Secrecy (PFS), long-duration HSTS, DNS CAA authorized, OCSP/CRL valid, embedded CT logs.
-* **[ A ] (85-94 Points):** Valid trust chain, strong ciphers, TLS 1.0/1.1 disabled, missing HSTS or minor header recommendations.
-* **[ B ] (70-84 Points):** Certificate expiring in <30 days, short HSTS duration, DNS CAA mismatch, or missing modern TLS 1.3 support.
-* **[ C ] (50-69 Points):** Sub-optimal key lengths, <7 days remaining, legacy cipher acceptance, or multiple configuration omissions.
-* **[ F ] (0-49 Points):** Obsolete TLS protocols enabled (TLS 1.0 / TLS 1.1), untrusted/invalid Root CA, expired/revoked certificate, hostname mismatch, or broken cryptography.
+* **[ A+ ] (95-100 Points):** Complete scan coverage (protocol/cipher matrix, trust verification, revocation, and applicable HSTS checks not skipped or errored), verified root chain, >=2048-bit RSA or >=256-bit EC, SHA-256+, modern TLS 1.3 support, TLS 1.0/1.1 disabled, Perfect Forward Secrecy (PFS), long-duration HSTS (or `NOT_APPLICABLE` for STARTTLS), DNS CAA authorized, OCSP/CRL valid, embedded CT logs.
+* **[ A ] (85-94 Points, or 95+ capped by incomplete coverage):** Valid trust chain, strong ciphers, TLS 1.0/1.1 disabled, missing HSTS, or capped from `A+` because protocol/cipher/HSTS/revocation checks were skipped or errored.
+* **[ B ] (70-84 Points, or capped by `--no-verify` / TLS 1.1 / missing PFS):** Certificate expiring in <30 days, short HSTS duration, DNS CAA mismatch, missing modern TLS 1.3 support, or skipped verification.
+* **[ C ] (50-69 Points, or TLS 1.0 enabled):** Sub-optimal key lengths, <7 days remaining, TLS 1.0 acceptance, or multiple configuration omissions.
+* **[ F ] (0-49 Points or critical failure):** Active connection negotiated obsolete TLS 1.0/1.1, untrusted/invalid Root CA, expired/revoked certificate, hostname mismatch, or broken cryptography.
 
 ---
 
@@ -298,6 +298,26 @@ jobs:
             audit_report.html
             audit_report.json
 ```
+
+---
+
+## Automated Testing
+
+Install development dependencies and run the test suite with:
+
+```bash
+pip install -e ".[dev]"
+pytest -v
+```
+
+---
+
+## Known Limitations
+
+* **Intermediate Chain Reconstruction on Python 3.8–3.12:** Because `SSLSocket.get_verified_chain()` / `get_unverified_chain()` are unavailable prior to Python 3.13, fallback reconstruction relies on `getpeercert(binary_form=True)`, the local `SSLContext` trust store, and AIA `caIssuers` HTTP/HTTPS URLs. If an intermediate CA omits an accessible AIA `caIssuers` URL, intermediate certificates sent during the TLS handshake cannot be retrieved on Python <3.13.
+* **Unknown Private/Custom CAs in CAA Matching:** If a domain's CAA record or certificate issuer uses a CA identifier not present in the curated `CAA_DOMAIN_TO_CA` / `ISSUER_NAME_TO_CA` tables, `sslpy` reports `ERROR` (`matched=None`, `unknown_ca=True`) rather than making an unsafe substring guess.
+* **OCSP/CRL Transport Schemes:** Only `http://` and `https://` CRL/OCSP endpoints are queried; `ldap://` or `file://` URIs are rejected.
+* **Runtime Coverage Note:** The test suite in this repository was executed on Python 3.13; Python 3.8–3.12 fallback behavior is verified using mock sockets lacking `get_verified_chain`/`get_unverified_chain`.
 
 ---
 

@@ -12,16 +12,16 @@ Kapsamlı SSL/TLS Sertifika Güvenlik, Kriptografi ve Ağ Denetim Aracı.
 
 ## Temel Özellikler
 
-* **Tam Güven Zinciri Doğrulaması:** Sunucunun sağladığı sertifikanın işletim sistemi kök deposundaki güvenilir Kök Otoriteler (Root CA) veya özel CA paketi (`--ca-bundle`) tarafından imzalanıp imzalanmadığını ve alan adı eşleşmesini (`check_hostname`) denetler.
-* **Ayrıntılı Zincir Analizi (Chain Inspection):** Yaprak sertifikadan (Leaf), Ara Sertifika Otoritelerine (Intermediate CA) ve Kök Sertifikaya (Root CA) kadar tüm basamakları (Anahtar tipi, boyutu, kalan gün, imzalayan) hiyerarşik olarak listeler.
+* **Tam Güven Zinciri Doğrulaması:** Sunucunun sağladığı sertifikanın işletim sistemi kök deposundaki güvenilir Kök Otoriteler (Root CA) veya özel CA paketi (`--ca-bundle`) tarafından imzalanıp imzalanmadığını ve alan adı eşleşmesini (`check_hostname`) denetler. Geçersiz veya boş `--ca-bundle` verildiğinde sistem deposuna geri düşmez, açık hata döndürür.
+* **Ayrıntılı Zincir Analizi (Chain Inspection):** Yaprak sertifikadan (Leaf), Ara Sertifika Otoritelerine (Intermediate CA) ve Kök Sertifikaya (Root CA) kadar tüm basamakları (Anahtar tipi, boyutu, kalan gün, imzalayan) hiyerarşik olarak listeler. Python 3.13+ üzerinde yerel `get_verified_chain()` / `get_unverified_chain()` API'lerini, Python 3.8-3.12 üzerinde ise `getpeercert(binary_form=True)` ile yerel güven deposu ve AIA `caIssuers` zincir çözümlemesini kullanır.
 * **Protokol ve El Sıkışma Matrisi (Handshake Matrix):** TLS 1.0, TLS 1.1, TLS 1.2 ve modern TLS 1.3 sürümlerini hedef sunucuyla bağımsız el sıkışmalar yaparak tek tek test eder; güvensiz sürümleri anında tespit eder.
-* **STARTTLS ve Web Dışı Protokol Desteği:** HTTPS dışındaki kritik servisler için (`SMTP`, `IMAP`, `POP3`, `FTP`, `LDAP`) şifrelenmemiş soket üzerinde protokol el sıkışması başlatarak TLS katmanına geçişi (STARTTLS) ve port otomatik uyarlamasını sağlar.
-* **DNS CAA Kayıt Doğrulaması (RFC 6844):** Domain ve üst domainler üzerinde DNS CAA kayıtlarını ağaç tırmanışı (tree-climbing) ile sorgular; sertifikayı imzalayan CA'nın (Issuer) yetkili listede bulunup bulunmadığını denetler.
+* **STARTTLS ve Web Dışı Protokol Desteği:** HTTPS dışındaki kritik servisler için (`SMTP`, `IMAP`, `POP3`, `FTP`, `LDAP`) şifrelenmemiş soket üzerinde protokol el sıkışması başlatarak TLS katmanına geçişi (STARTTLS) ve port otomatik uyarlamasını sağlar. STARTTLS servislerinde HTTP güvenlik başlıkları (`HSTS`, `CSP` vb.) `NOT_APPLICABLE` olarak işaretlenir ve puan cezası uygulanmaz.
+* **DNS CAA Kayıt Doğrulaması (RFC 6844 / RFC 8659):** Domain ve üst domainler üzerinde DNS CAA kayıtlarını ağaç tırmanışı (tree-climbing) ile sorgular; wildcard sertifikalarda `issuewild` önceliğini, standart sertifikalarda `issue` kayıtlarını uygular ve bilinmeyen CA tanımlayıcılarını güvenli biçimde raporlar.
 * **Çift Katmanlı Canlı İptal Denetimi (OCSP & CRL):**
-  - **OCSP (Online Certificate Status Protocol):** CA sunucusuna anlık sorgu göndererek iptal durumunu kontrol eder.
-  - **CRL (Certificate Revocation List):** Sertifikadaki CRL Dağıtım Noktalarından (CDP) DER/PEM iptal listesini indirip sertifika seri numarasının iptal edilip edilmediğini doğrular.
+  - **OCSP (RFC 6960):** CA sunucusuna anlık sorgu gönderir; yanıt imzasını, yanıtlayıcı yetkilendirmesini (`OCSPSigning` EKU), `CertID` eşleşmesini ve `thisUpdate`/`nextUpdate` geçerlilik penceresini doğrular. Eksik veya doğrulanamayan durumlarda `UNKNOWN`/`ERROR` döndürür ve alternatif URL'leri dener.
+  - **CRL (Certificate Revocation List):** Sertifikadaki CRL Dağıtım Noktalarından (CDP) DER/PEM iptal listelerini indirir; düzenleyici kimliğini, kriptografik imzayı ve geçerlilik süresini doğrular, başarısız olursa alternatif CRL URL'lerini dener.
 * **Kapsamlı Web Güvenlik Başlıkları:**
-  - HSTS (Strict-Transport-Security, max-age, includeSubDomains, preload)
+  - HSTS (Strict-Transport-Security, `max-age=0` devre dışı bırakma ve hatalı biçim doğrulaması, includeSubDomains, preload)
   - Content-Security-Policy (CSP)
   - X-Frame-Options (Clickjacking koruması)
   - X-Content-Type-Options (nosniff)
@@ -47,7 +47,7 @@ Kapsamlı SSL/TLS Sertifika Güvenlik, Kriptografi ve Ağ Denetim Aracı.
 ## Kurulum
 
 ### Gereksinimler
-* Python 3.8 veya üzeri
+* Python 3.8 – 3.13 (3.13+ yerel zincir API'si, 3.8–3.12 `getpeercert(binary_form=True)` + yerel depo/AIA zincir geri dönüşü ile)
 * pip paket yöneticisi
 
 ### Depoyu Klonlama ve Bağımlılıkları Yükleme
@@ -189,13 +189,13 @@ python sslpy.py -n self-signed.badssl.com
 
 ## Güvenlik Derecelendirme Sistemi (Grading)
 
-`sslpy`, sertifikayı ve bağlantıyı endüstri standartlarına (SSL Labs & NIST ilkeleri) göre puanlar (0-100 aralığı):
+`sslpy`, sertifikayı ve bağlantıyı endüstri standartlarına (SSL Labs & NIST ilkeleri) göre puanlar (0-100 aralığı) ve tarama kapsamını (`PASS`, `FAIL`, `SKIPPED`, `ERROR`, `NOT_APPLICABLE`) şeffaf biçimde derecelendirir:
 
-* **[ A+ ] (95-100 Puan):** Tam güvenilir kök zinciri, en az 2048-bit RSA veya 256-bit EC anahtar, SHA-256+, modern TLS 1.3 desteği, TLS 1.0/1.1'in tamamen kapalı olması, Perfect Forward Secrecy (PFS) aktifliği, HSTS aktif ve uzun süreli, DNS CAA onaylı, OCSP/CRL geçerli, CT logları mevcut.
-* **[ A ] (85-94 Puan):** Güvenilir zincir ve güçlü şifreleme, TLS 1.0/1.1 kapalı, HSTS eksikliği veya küçük başlık yapılandırma eksiklikleri.
-* **[ B ] (70-84 Puan):** Sertifika süresinin dolmasına 30 günden az kalması, kısa HSTS süresi, DNS CAA uyuşmazlığı veya modern TLS 1.3 desteğinin olmaması.
-* **[ C ] (50-69 Puan):** Zayıf anahtar boyutu, 7 günden az kalan süre, eski cipher desteği veya birden fazla güvenlik yapılandırma eksikliği.
-* **[ F ] (0-49 Puan):** Kullanımdan kaldırılmış güvensiz TLS sürümlerinin açık olması (TLS 1.0 / TLS 1.1), geçersiz/güvensiz kök CA, süresi dolmuş veya iptal edilmiş (Revoked) sertifika, alan adı uyumsuzluğu veya kırılmış şifreleme.
+* **[ A+ ] (95-100 Puan):** Tüm geçerli denetimlerin eksiksiz tamamlanması (`--no-matrix`, `--no-verify`, `--no-hsts` veya hem `--no-ocsp` hem `--no-crl` atlanmamış), tam güvenilir kök zinciri, en az 2048-bit RSA veya 256-bit EC anahtar, SHA-256+, modern TLS 1.3 desteği, TLS 1.0/1.1'in tamamen kapalı olması, Perfect Forward Secrecy (PFS) aktifliği, HSTS aktif ve uzun süreli (STARTTLS servislerinde `NOT_APPLICABLE`), DNS CAA onaylı, OCSP/CRL geçerli, CT logları mevcut.
+* **[ A ] (85-94 Puan veya Kapsam Sınırlı 95+):** Güvenilir zincir ve güçlü şifreleme, TLS 1.0/1.1 kapalı, HSTS eksikliği veya protokol/iptal denetimlerinin atlanması (`--no-matrix` vb.) nedeniyle A+ sınırlandırması.
+* **[ B ] (70-84 Puan veya `--no-verify` / TLS 1.1 / PFS Eksikliği):** Sertifika süresinin dolmasına 30 günden az kalması, kısa HSTS süresi, DNS CAA uyuşmazlığı, modern TLS 1.3 desteğinin olmaması veya doğrulamanın atlanması.
+* **[ C ] (50-69 Puan veya TLS 1.0 Açık):** Zayıf anahtar boyutu, 7 günden az kalan süre, TLS 1.0 desteği veya birden fazla güvenlik yapılandırma eksikliği.
+* **[ F ] (0-49 Puan veya Kritik Hata):** Aktif oturumda kullanımdan kaldırılmış TLS 1.0/1.1 kullanımı, geçersiz/güvensiz kök CA, süresi dolmuş veya iptal edilmiş (Revoked) sertifika, alan adı uyumsuzluğu veya kırılmış şifreleme.
 
 ---
 
@@ -302,6 +302,26 @@ jobs:
             audit_report.html
             audit_report.json
 ```
+
+---
+
+## Testler
+
+Geliştirme bağımlılıklarını kurarak otomatik test paketini çalıştırabilirsiniz:
+
+```bash
+pip install -e ".[dev]"
+pytest -v
+```
+
+---
+
+## Bilinen Kısıtlamalar
+
+* **Python 3.8–3.12 Ara Sertifika Zinciri:** Python 3.13 öncesinde `SSLSocket.get_verified_chain()` / `get_unverified_chain()` bulunmadığından zincir yeniden oluşturma `getpeercert(binary_form=True)`, yerel güven deposu ve AIA `caIssuers` (HTTP/HTTPS) ile yapılır; sunucu ara sertifikayı gönderse bile AIA URL'si yoksa veya çevrimdışıysa zincir tam yeniden oluşturulamayabilir.
+* **Bilinmeyen Özel CA'lar için CAA Eşleştirmesi:** Yerleşik eşleştirme tablosunda yer almayan özel/kurumsal veya yeni CA'lar için DNS CAA eşleştirmesi sahte onay vermek yerine güvenli biçimde `ERROR` (`matched=None`, `unknown_ca=True`) döndürür.
+* **CRL/OCSP Ağ Erişimi:** OCSP ve CRL doğrulamaları HTTP/HTTPS uç noktaları üzerinden yapılır; `ldap://` veya `file://` şemaları güvenlik nedeniyle reddedilir.
+* **Python 3.8–3.12 Çalışma Zamanı Testi:** Bu ortamda Python 3.13 kurulu olduğundan Python 3.8–3.12 davranışı sahte soket arayüzüyle test edilmiştir.
 
 ---
 
